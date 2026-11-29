@@ -2023,5 +2023,59 @@
     "answer": "Make it clear that the developer who commits AI-generated code owns it as if they had written it by hand, so they need to be able to explain every line in review. Strengthen the automated gates the AI can't bypass: Code Analyzer and PMD rules in CI, required user-mode or sharing checks, bulk tests with 200+ records, and meaningful assertions instead of coverage-only tests. Add a short checklist for things AI tools often get wrong, such as SOQL in loops, missing FLS enforcement, hard-coded IDs and invented API methods. Share team-wide prompt guidelines and good examples, so the AI produces code in your patterns (trigger framework, selectors) instead of a different style every time.",
     "code": null,
     "added": "2026-11-22"
+  },
+  {
+    "id": "apex-226",
+    "domain": "Apex",
+    "type": "scenario",
+    "question": "Finance wants a list of Opportunities where Amount_To_Pay__c minus Amount_Paid__c is greater than zero. A developer suggests adding a formula field just to filter on it. What does Winter '27's SOQL FORMULA() change, and would you use it yet?",
+    "answer": "Winter '27 adds a beta FORMULA() function that runs a calculation inside the SOQL WHERE clause, so you can filter on 'Amount_To_Pay__c - Amount_Paid__c > 0' without a helper formula field or loading everything and filtering in an Apex loop. It is only supported in WHERE (not HAVING), needs API version 68.0+, and as a beta it is available in sandboxes, Developer Editions and scratch orgs but not production. So today I'd prototype it in a sandbox but ship the formula field (or a stored, trigger-maintained field if the filter must be selective on large volumes). Once it's GA, it's a nice way to avoid adding fields purely for filtering, but still check query selectivity because a calculated filter can't use an index.",
+    "code": "// Beta, API v68.0+, not available in production yet\nList<Opportunity> owing = [\n    SELECT Id, Name\n    FROM Opportunity\n    WHERE FORMULA('Amount_To_Pay__c - Amount_Paid__c') > 0\n];",
+    "added": "2026-11-29"
+  },
+  {
+    "id": "security-sharing-41",
+    "domain": "Security & Sharing",
+    "type": "scenario",
+    "question": "Salesforce is moving some sharing recalculations to run asynchronously (planned for Spring '27). Which kinds of existing code could break, and how do you make them safe?",
+    "answer": "Anything that changes ownership, roles, group membership or sharing rules and then assumes, in the same transaction, that the new access already exists. Typical examples are a trigger that changes OwnerId and immediately runs a 'with sharing' query as the new owner, or a test that changes a role and then calls System.runAs() expecting the user to see the record. Find these spots, and where access must be guaranteed right away, write explicit Apex-managed share records (or check access with UserRecordAccess) instead of relying on the recalculation. Move follow-up work that depends on recalculated access into a Queueable, and run the full test suite in a sandbox with the release update enabled before it is enforced.",
+    "code": null,
+    "added": "2026-11-29"
+  },
+  {
+    "id": "integration-apis-224",
+    "domain": "Integration & APIs",
+    "type": "scenario",
+    "question": "Two partner orgs exchange Leads and Cases through the legacy Salesforce to Salesforce (S2S) feature, which is retiring in Spring '27. What do you replace it with?",
+    "answer": "First list exactly what S2S does today: which objects and fields, which direction, how often, and how conflicts are handled. For near-real-time sync, publish changes with Change Data Capture or Platform Events in the source org and have the target org call an Apex REST endpoint or the standard REST/Composite API through a Named Credential using an External Client App and the JWT or client credentials flow. If there are many orgs or lots of transformation, put MuleSoft in the middle instead of building point-to-point links. Use an external ID on each record so upserts are idempotent, log failures for replay, and run both systems side by side for a while before turning S2S off.",
+    "code": null,
+    "added": "2026-11-29"
+  },
+  {
+    "id": "agentforce-einstein-ai-225",
+    "domain": "Agentforce & Einstein AI",
+    "type": "scenario",
+    "question": "A client wants their existing Agentforce service agent to be callable as a tool by an external AI assistant through MCP. What has to be true before you can do this, and what do you watch for?",
+    "answer": "Only agents built with the new Agent Script-based Agentforce Builder can be exposed as MCP tools, so legacy-builder agents must be upgraded first. The agent also isn't exposed automatically: you add it explicitly to a custom MCP server, and the external client authenticates through OAuth, so the agent runs as that user with their sharing, CRUD and FLS. Give the tool a clear name and description so the calling model knows when to use it, and keep the agent's own guardrails (identity checks, deterministic steps) because the external client can't be trusted to enforce them. Watch cost and rate as well, since another AI calling your agent in a loop can consume a lot of requests.",
+    "code": null,
+    "added": "2026-11-29"
+  },
+  {
+    "id": "2026-security-mandates-220",
+    "domain": "2026 Security Mandates",
+    "type": "scenario",
+    "question": "A Spring '27 release update will give every user with 'View Setup and Configuration' the 'View Setup Audit Trail' permission as well. Several contractors and integration users have View Setup. What do you do before it's enforced?",
+    "answer": "Run a permission report (or query PermissionSetAssignment for PermissionsViewSetup) to find everyone who has View Setup, and decide whether each person really needs it; many contractors and integration users got it only for convenience. Remove it where it isn't needed, and move the rest into a dedicated permission set so access is easy to review. Remember that the audit trail shows who changed what in Setup, including usernames and configuration details, so treat it as sensitive. Test the update in a sandbox and record the decision for your security and compliance reviewers.",
+    "code": "SELECT Assignee.Name, Assignee.Profile.Name, PermissionSet.Label\nFROM PermissionSetAssignment\nWHERE PermissionSet.PermissionsViewSetup = true\n  AND Assignee.IsActive = true",
+    "added": "2026-11-29"
+  },
+  {
+    "id": "lwc-javascript-222",
+    "domain": "LWC & JavaScript",
+    "type": "scenario",
+    "question": "A type-ahead search LWC calls imperative Apex on every keystroke. Users see wrong results flash up and the org is hitting concurrent request limits. How do you fix it?",
+    "answer": "Debounce the input so Apex is called only after the user stops typing for around 300 ms, and skip searches with fewer than 2-3 characters. The wrong results come from responses arriving out of order, so give each request a sequence number and ignore any response that isn't the latest. On the server, keep the method fast and selective (SOSL or an indexed LIKE with a LIMIT), and use cacheable=true so repeated terms can come from the client cache. Together this cuts the number of server calls a lot and fixes the flicker.",
+    "code": "handleInput(event) {\n    const term = event.target.value;\n    clearTimeout(this._timer);\n    if (term.length < 3) { this.results = []; return; }\n    this._timer = setTimeout(async () => {\n        const seq = ++this._seq;\n        const data = await searchAccounts({ term });\n        if (seq === this._seq) this.results = data; // drop stale responses\n    }, 300);\n}",
+    "added": "2026-11-29"
   }
 ]
