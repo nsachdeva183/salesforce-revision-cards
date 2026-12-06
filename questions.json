@@ -2077,5 +2077,68 @@
     "answer": "Debounce the input so Apex is called only after the user stops typing for around 300 ms, and skip searches with fewer than 2-3 characters. The wrong results come from responses arriving out of order, so give each request a sequence number and ignore any response that isn't the latest. On the server, keep the method fast and selective (SOSL or an indexed LIKE with a LIMIT), and use cacheable=true so repeated terms can come from the client cache. Together this cuts the number of server calls a lot and fixes the flicker.",
     "code": "handleInput(event) {\n    const term = event.target.value;\n    clearTimeout(this._timer);\n    if (term.length < 3) { this.results = []; return; }\n    this._timer = setTimeout(async () => {\n        const seq = ++this._seq;\n        const data = await searchAccounts({ term });\n        if (seq === this._seq) this.results = data; // drop stale responses\n    }, 300);\n}",
     "added": "2026-11-29"
+  },
+  {
+    "id": "apex-227",
+    "domain": "Apex",
+    "type": "scenario",
+    "question": "A nightly integration updates thousands of Contacts and Opportunities in parallel batches. It randomly fails with UNABLE_TO_LOCK_ROW, and the failures are always on records under a handful of very large Accounts. How do you fix it?",
+    "answer": "When a child record is updated, Salesforce briefly locks its parent (for example, the Account, for roll-ups and sharing). Parallel batches that touch children of the same parent then fight over that one lock, which is a data skew problem. Sort or group the incoming records by parent Id so each parent's children go through the same batch, run the job serially or with smaller batch sizes, and add a short retry for UNABLE_TO_LOCK_ROW errors. Inside one transaction you can use SELECT ... FOR UPDATE to take the lock on purpose before a read-modify-write. In the long run, spread out the skew (no Account should have more than about 10,000 children) and remove automation that isn't needed on those parents.",
+    "code": "// Group by parent so all of one Account's children are processed together\nList<Contact> scope = [\n    SELECT Id, AccountId, Status__c FROM Contact\n    WHERE Id IN :ids\n    ORDER BY AccountId\n    FOR UPDATE\n];",
+    "added": "2026-12-06"
+  },
+  {
+    "id": "apex-228",
+    "domain": "Apex",
+    "type": "scenario",
+    "question": "A service method inserts an Order and then its Order Items. If any item fails validation, the Order must not be saved either, but the method must still return a friendly error to the LWC. How do you build it, and what's the catch with callouts?",
+    "answer": "Call Database.setSavepoint() before the first DML. Do the inserts in a try block, and if anything fails, call Database.rollback(sp) and throw an AuraHandledException with a clear message so the LWC can show it. Setting a savepoint counts as a DML statement, and so does each rollback. The catch is that once you have done DML or set a savepoint, a callout in the same transaction throws 'You have uncommitted work pending'. So make any callouts first, or move them to a Queueable that runs after the commit. Also remember that rolling back doesn't reset Ids that were already set on the sObjects in memory, so clear them or create new ones before you try again.",
+    "code": "Savepoint sp = Database.setSavepoint();\ntry {\n    insert order;\n    for (OrderItem oi : items) oi.OrderId = order.Id;\n    insert items;\n} catch (DmlException e) {\n    Database.rollback(sp);\n    throw new AuraHandledException('Order not saved: ' + e.getDmlMessage(0));\n}",
+    "added": "2026-12-06"
+  },
+  {
+    "id": "lwc-javascript-229",
+    "domain": "LWC & JavaScript",
+    "type": "scenario",
+    "question": "On a new LWR Experience Cloud site, the marketing team's global CSS and a third-party analytics script can't reach elements inside your custom LWCs. Should you switch the components to light DOM, and what are the trade-offs?",
+    "answer": "Light DOM (static renderMode = 'light' in the class plus lwc:render-mode=\"light\" on the template) renders the component's markup straight into the page instead of inside a shadow root. That lets global styles, analytics tags and crawlers see it, which is why it is popular on LWR sites. The trade-off is that you lose style encapsulation: your CSS can leak out and page CSS can leak in. Use *.scoped.css files to keep your own styles local, and give elements distinctive class names. Lightning Web Security still applies, and light DOM doesn't make data any less secure, but don't put sensitive markup in a light DOM component and assume it is hidden. A common pattern is light DOM for the outer layout and content components, with shadow DOM kept for self-contained widgets.",
+    "code": "// heroBanner.js\nimport { LightningElement } from 'lwc';\nexport default class HeroBanner extends LightningElement {\n    static renderMode = 'light';\n}\n\n<!-- heroBanner.html -->\n<template lwc:render-mode=\"light\">\n    <section class=\"hero-banner\">...</section>\n</template>",
+    "added": "2026-12-06"
+  },
+  {
+    "id": "security-sharing-230",
+    "domain": "Security & Sharing",
+    "type": "scenario",
+    "question": "A screen flow launched from a record page button runs in system context, and an audit finds that it lets support agents read and edit salary fields they can't see on the page layout. What do you change, now that Winter '27 has added a user-context option?",
+    "answer": "Change the flow's run context to the Winter '27 option 'User Context – Enforces User Permissions'. The flow then runs with the running user's object, field and record access however it is launched, so it can only do what that user could do themselves. Before you switch, test with each affected profile or permission set in a sandbox, because Get Records elements and updates that used to work may now return fewer fields or fail. Handle those cases with fault paths that show a clear message. If one step really does need elevated access, move only that step into a small invocable Apex action or subflow that runs in system context, and document why. Then review your other system-context flows the same way.",
+    "code": null,
+    "added": "2026-12-06"
+  },
+  {
+    "id": "2026-features-renaming-231",
+    "domain": "2026 Features & Renaming",
+    "type": "scenario",
+    "question": "With Winter '27, Salesforce began turning Agentforce on by default for eligible orgs. A client's compliance team is alarmed and asks whether AI agents are now acting on their data. How do you respond, and what do you check?",
+    "answer": "Explain that being enabled is not the same as being in use. Turning Agentforce on makes the builder and features available, but no agent acts on data until someone builds it, gives it topics and actions, activates it, and gives users permission to use it. Then audit: who has the Agentforce and Prompt Builder permission sets, which agents and prompt templates exist and are active, the Einstein Trust Layer and data masking settings, and whether Data 360 is connected. If policy requires AI to stay off, check whether the Setup toggle is still available in their org, because reports say it is being removed during Winter '27, and record the decision. Finally, set up a simple approval process so any new agent or prompt template is reviewed by security before it is activated.",
+    "code": null,
+    "added": "2026-12-06"
+  },
+  {
+    "id": "integration-apis-232",
+    "domain": "Integration & APIs",
+    "type": "scenario",
+    "question": "A client wants their Agentforce service agent inside their own React website and mobile app, with their own chat UI rather than the standard Salesforce widget. How do you architect it with the Agent API?",
+    "answer": "Create an External Client App that uses the OAuth 2.0 client credentials flow, with a Run As user that has the least access it needs. Never put the consumer secret in browser or mobile code. Instead, have a small backend service get the token, start an Agent API session for the agent, relay each user message, and end the session when the chat closes. The frontend talks only to your backend, which also adds the customer's identity and rate limiting. Use streaming responses if you want the reply to appear as it is typed. If the client only needs a standard chat window, Messaging for In-App and Web is simpler and already handles hand-off to a human agent, so use the Agent API only when the custom experience is worth it.",
+    "code": "// Backend (Node) — start a session, then send a message\nconst base = 'https://api.salesforce.com/einstein/ai-agent/v1';\nconst s = await fetch(`${base}/agents/${AGENT_ID}/sessions`, {\n  method: 'POST',\n  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },\n  body: JSON.stringify({\n    externalSessionKey: crypto.randomUUID(),\n    instanceConfig: { endpoint: MY_DOMAIN_URL },\n    bypassUser: true\n  })\n}).then(r => r.json());\n\nawait fetch(`${base}/sessions/${s.sessionId}/messages`, {\n  method: 'POST',\n  headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },\n  body: JSON.stringify({ message: { sequenceId: 1, type: 'Text', text: userText } })\n});",
+    "added": "2026-12-06"
+  },
+  {
+    "id": "architecture-solution-design-233",
+    "domain": "Architecture & Solution Design",
+    "type": "scenario",
+    "question": "A client keeps years of order and web-event history in Snowflake and wants it in Data 360 to personalise Agentforce answers and build segments. Do you ingest (copy) the data or use Zero Copy federation?",
+    "answer": "Zero Copy federation leaves the data in Snowflake and queries it in place, either live or with an acceleration cache. That avoids a second pipeline and a second copy, so it suits large historical tables that the warehouse team already owns and keeps current. Ingesting copies the data into Data 360, which is better for data that is queried heavily and repeatedly, for streaming or near-real-time triggers, and when you need predictable query performance not tied to the warehouse. Either way the data must be mapped to DMOs to be used in identity resolution, segments and grounding. Compare credit consumption and Snowflake compute costs for the expected query volume. Many designs end up hybrid: federate the large history and ingest the small, frequently changing tables.",
+    "code": null,
+    "added": "2026-12-06"
   }
 ]
